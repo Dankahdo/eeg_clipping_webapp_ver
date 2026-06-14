@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>EEG Clipper Webapp</title>
+    <link rel="stylesheet" href="/static/styles.css?v=20260530a" />
+  </head>
+  <body>
+    <div class="loading-overlay" id="loading-overlay" aria-hidden="true">
+      <div class="loading-card" role="status" aria-live="polite">
+        <div class="loading-spinner" aria-hidden="true"></div>
+        <p class="loading-title">Working on your dataset</p>
+        <p class="loading-message" id="loading-message">Please wait...</p>
+        <div class="loading-progress" aria-hidden="true">
+          <div class="loading-progress-bar"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="page-shell">
+      <header class="hero">
+        <p class="eyebrow">EEG Processing Workspace</p>
+        <div class="hero-copy">
+          <div>
+            <h1>Clip EEG recordings in the browser</h1>
+            <p>
+              This webapp reproduces the desktop workflow: open EEG data, inspect stacked channels,
+              drag across time spans, and export each clipped region as project-compatible JSON.
+            </p>
+          </div>
+          <div class="hero-status">
+            <span class="status-pill" id="backend-status">Checking backend</span>
+          </div>
+        </div>
+      </header>
+
+      <section class="toolbar-card">
+        <div class="artifact-button-row">
+          <button class="toolbar-button primary" id="load-json-btn">Load JSON</button>
+          <button class="toolbar-button primary" id="preview-edf-btn">Open EDF</button>
+          <button class="toolbar-button" id="export-edf-json-btn">Export EDF JSON</button>
+          <button class="toolbar-button" id="export-edf-segments-btn">Split EDF Into Chunks</button>
+          <button class="toolbar-button success" id="export-clips-btn">Export Clips</button>
+          <button class="toolbar-button warning" id="clear-selection-btn">Clear Selections</button>
+          <button class="toolbar-button info" id="start-tour-btn">Guide</button>
+          <input type="file" id="json-input" accept=".json,application/json" hidden />
+          <input type="file" id="edf-input" accept=".edf" hidden />
+        </div>
+
+        <div class="button-row">
+          <label class="control-chip">
+            <span>Visible Channels</span>
+            <select id="visible-count-select">
+              <option value="4">4</option>
+              <option value="6" selected>6</option>
+              <option value="8">8</option>
+              <option value="10">10</option>
+            </select>
+          </label>
+          <label class="control-chip">
+            <span>Window</span>
+            <select id="window-seconds-select">
+              <option value="5">5 s</option>
+              <option value="10" selected>10 s</option>
+              <option value="20">20 s</option>
+              <option value="30">30 s</option>
+              <option value="60">60 s</option>
+            </select>
+          </label>
+          <label class="control-chip">
+            <span>Scale</span>
+            <select id="amplitude-scale-select">
+              <option value="0.5">0.5x</option>
+              <option value="1" selected>1x</option>
+              <option value="2">2x</option>
+              <option value="4">4x</option>
+            </select>
+          </label>
+          <label class="control-chip">
+            <span>Montage</span>
+            <select id="montage-select">
+              <option value="raw_referential" selected>Raw Referential</option>
+            </select>
+          </label>
+          <label class="control-chip">
+            <span>Row Spacing</span>
+            <select id="row-spacing-select">
+              <option value="80">Compact</option>
+              <option value="110" selected>Normal</option>
+              <option value="140">Wide</option>
+              <option value="custom">Custom</option>
+            </select>
+            <input
+              id="row-spacing-custom-input"
+              class="control-input row-spacing-custom-input"
+              type="number"
+              min="50"
+              max="260"
+              step="1"
+              inputmode="numeric"
+              value="110"
+              aria-label="Custom row spacing"
+              hidden
+            />
+          </label>
+          <label class="control-chip" title="Used only when splitting the full EDF into fixed chunks.">
+            <span>Chunk Duration</span>
+            <select id="segment-duration-select">
+              <option value="30">30 s</option>
+              <option value="60" selected>60 s</option>
+              <option value="120">120 s</option>
+              <option value="300">300 s</option>
+            </select>
+          </label>
+        </div>
+      </section>
+
+      <section class="workspace-grid">
+        <div class="viewer-card">
+          <div class="viewer-header">
+            <div>
+              <h2>Waveform Viewer</h2>
+              <p>Drag on the graph to add a clipping region. Use page controls to move through time windows and channel checkboxes to filter rows.</p>
+            </div>
+            <div class="viewer-metrics">
+              <span id="time-window-label">0.00s - 0.00s</span>
+              <span id="channel-window-label">Channels 0-0</span>
+            </div>
+          </div>
+          <div class="page-controls" id="page-controls" aria-label="Time pages">
+            <button class="page-button" id="page-prev-btn" type="button">Previous Page</button>
+            <form class="page-indicator page-indicator-jump" id="page-indicator-form" aria-label="Current page">
+              <label class="visually-hidden" for="page-indicator-input">Page number</label>
+              <span class="page-indicator-prefix">Page</span>
+              <input
+                class="page-indicator-input"
+                id="page-indicator-input"
+                type="number"
+                min="1"
+                step="1"
+                inputmode="numeric"
+                value="1"
+                aria-label="Page number"
+              />
+              <span class="page-indicator-divider">/</span>
+              <span id="page-indicator-total">1</span>
+            </form>
+            <button class="page-button" id="page-next-btn" type="button">Next Page</button>
+            <span class="page-shortcuts">Shortcuts: A / D / Left Arrow / Right Arrow</span>
+          </div>
+          <div class="viewer-canvas-row">
+            <div class="channel-filter-panel" aria-label="Channel filter">
+              <div class="channel-filter-head">
+                <strong>Channels</strong>
+                <label class="channel-filter-all">
+                  <input id="channel-filter-all" type="checkbox" checked />
+                  <span>All</span>
+                </label>
+              </div>
+              <div class="channel-filter-list" id="channel-filter-list">
+                <p class="empty-state">Load a dataset to choose channels.</p>
+              </div>
+            </div>
+            <div class="viewer-canvas-wrap">
+              <canvas id="eeg-canvas" width="1400" height="760"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <aside class="sidebar-card">
+          <section>
+            <h3>Dataset</h3>
+            <dl class="metadata-grid" id="metadata-grid">
+              <div>
+                <dt>File</dt>
+                <dd>None</dd>
+              </div>
+              <div>
+                <dt>Channels</dt>
+                <dd>0</dd>
+              </div>
+              <div>
+                <dt>Duration</dt>
+                <dd>0.00 s</dd>
+              </div>
+              <div>
+                <dt>Sampling Rate</dt>
+                <dd>0 Hz</dd>
+              </div>
+              <div>
+                <dt>Events</dt>
+                <dd>0</dd>
+              </div>
+            </dl>
+          </section>
+
+          <section>
+            <div class="section-head">
+              <h3>Selections</h3>
+              <span class="counter-pill" id="selection-count">0</span>
+            </div>
+            <p class="section-hint">Click and drag on the waveform viewer to make a clip</p>
+            <div class="selection-list" id="selection-list">
+              <p class="empty-state">No clipping regions selected.</p>
+            </div>
+          </section>
+
+          <section>
+            <h3>Activity</h3>
+            <div class="activity-log" id="activity-log">
+              <p class="empty-state activity-empty-state">No activity yet.</p>
+            </div>
+          </section>
+        </aside>
+      </section>
+    </div>
+
+    <div class="tour-overlay" id="tour-overlay" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="tour-title">
+      <div class="tour-spotlight" id="tour-spotlight" aria-hidden="true"></div>
+      <div class="tour-card" id="tour-card">
+        <p class="tour-step" id="tour-step-label">Step 1 / 1</p>
+        <h3 id="tour-title">Welcome</h3>
+        <p class="tour-body" id="tour-body">This guide will walk you through the main controls.</p>
+        <div class="tour-actions">
+          <button class="toolbar-button" id="tour-prev-btn" type="button">Back</button>
+          <button class="toolbar-button primary" id="tour-next-btn" type="button">Next</button>
+          <button class="toolbar-button warning" id="tour-close-btn" type="button">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="selection-hover-legend" class="selection-hover-legend" aria-hidden="true"></div>
+    <div id="page-jump-hover-legend" class="selection-hover-legend page-jump-hover-legend" aria-hidden="true"></div>
+
+    <script src="/static/montage_mappings.js?v=20260516a"></script>
+    <script src="/static/app.js?v=20260530d"></script>
+    <script src="/static/tour.js?v=20260516a"></script>
+  </body>
+  </html>
